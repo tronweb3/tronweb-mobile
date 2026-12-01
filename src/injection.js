@@ -1,5 +1,5 @@
 import { version } from '../package.json';
-import { ChainIds, RPC_ERRORS, netWorks, SIGN_TIMEOUT } from './constants';
+import { ChainIds, RPC_ERRORS, SIGN_TIMEOUT } from './constants';
 import state from './state';
 
 let _cbId = 0;
@@ -10,12 +10,14 @@ function genCallbackId(prefix) {
 // --- Expose window.tronWeb without an address; tronLink.tronWeb / tron.tronWeb are set on connect ---
 export function exposeTronWeb() {
     const { tronWeb } = state;
+    tronWeb.ready = false;
     tronWeb.version = version;
     window.tronWeb = tronWeb;
 }
 
 // --- Core injection: set address on all providers ---
-export function injectTronWeb(address, onReady) {
+// announce = false sets everything up without emitting 'connect' (see restoreAuthorized)
+export function injectTronWeb(address, onReady, announce = true) {
     const { tronWeb } = state;
     if (!address) return;
 
@@ -40,9 +42,29 @@ export function injectTronWeb(address, onReady) {
     // Announce each new connection or account exactly once. Compare with our own record, not with
     // tronWeb.defaultAddress: the DApp can change that, and an interrupted setup leaves it behind.
     const account = tronWeb.defaultAddress.base58;
-    if (account !== state.account) {
+    if (announce && account !== state.account) {
         state.account = account;
         state.ee.emit('connect', { chainId: ChainIds[state.cNetwork] });
+    }
+}
+
+// --- Restore the connection at load when the user already authorized this host in the App ---
+export function restoreAuthorized() {
+    const { tronWeb } = state;
+    // Older Apps have no isHostAuthorized: stay unconnected until the DApp requests an account
+    if (!window.iTron || !window.iTron.isHostAuthorized) return;
+
+    // Runs at page load: whatever goes wrong here, the page must still load, just unconnected
+    try {
+        // Synchronous: returns the base58 address, or '' if the host is not authorized
+        const address = window.iTron.isHostAuthorized(window.location.hostname);
+        if (tronWeb.isAddress(address)) {
+            // No DApp listener exists yet at load, so leave 'connect' unannounced: the DApp's first
+            // account request emits it, when its listeners can receive it
+            injectTronWeb(address, null, false);
+        }
+    } catch (e) {
+        // ignore
     }
 }
 
