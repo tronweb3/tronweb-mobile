@@ -82,7 +82,8 @@
             "serialize-javascript": "7.0.5",
             "picomatch": "2.3.2",
             "@babel/plugin-transform-modules-systemjs": "7.29.4",
-            "jsdom>ws": "8.21.0",
+            "ws": "8.23.0",
+            "cross-spawn": "7.1.2",
             "browserslist": "4.28.7",
             "follow-redirects": "1.16.2",
             "tronweb>axios": "1.20.0"
