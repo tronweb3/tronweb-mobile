@@ -56,8 +56,9 @@ export function restoreAuthorized() {
 
     // Runs at page load: whatever goes wrong here, the page must still load, just unconnected
     try {
-        // Synchronous: returns the base58 address, or '' if the host is not authorized
-        const address = window.iTron.isHostAuthorized(window.location.hostname);
+        // Synchronous, no argument: the App works out the page's host itself and returns the base58
+        // address, or '' if that host is not authorized
+        const address = window.iTron.isHostAuthorized();
         if (tronWeb.isAddress(address)) {
             // No DApp listener exists yet at load, so leave 'connect' unannounced: the DApp's first
             // account request emits it, when its listeners can receive it

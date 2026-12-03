@@ -78,7 +78,7 @@ describe('restoreAuthorized', () => {
         state.ee.on('connect', handler);
         window.iTron.isHostAuthorized = jest.fn(() => 'TAuthAddr');
         restoreAuthorized();
-        expect(window.iTron.isHostAuthorized).toHaveBeenCalledWith(window.location.hostname);
+        expect(window.iTron.isHostAuthorized).toHaveBeenCalledWith(); // no argument
         expect(state.tronWeb.defaultAddress.base58).toBe('TAuthAddr');
         expect(state.tronWeb.ready).toBe(true);
         expect(window.tronLink.tronWeb).toBe(state.tronWeb);

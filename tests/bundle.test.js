@@ -33,7 +33,7 @@ test('page load on an authorized host connects without asking the App', () => {
         jest.doMock('tronweb/dist/TronWeb.js', () => jest.requireActual(realTronWeb));
         require('../src/index');
     });
-    expect(window.iTron.isHostAuthorized).toHaveBeenCalledWith(window.location.hostname);
+    expect(window.iTron.isHostAuthorized).toHaveBeenCalledWith(); // no argument
     expect(window.iTron.requestAddress).not.toHaveBeenCalled();
     expect(window.tronWeb.ready).toBe(true);
     expect(window.tron.tronWeb.defaultAddress.base58).toBe(address);
