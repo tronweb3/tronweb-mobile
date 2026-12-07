@@ -42,6 +42,27 @@ test('page load on an authorized host connects without asking the App', () => {
     expect(window.tron.isConnected()).toBe(true);
 });
 
+test('the TIP-6963 announcement at load already carries the restored connection', () => {
+    const address = require(realTronWeb).TronWeb.address.fromHex('41' + '11'.repeat(20));
+    window.iTron.isHostAuthorized = jest.fn(() => address);
+    // A DApp listening before the library loads reads the provider as soon as it is announced
+    let seen = null;
+    const onAnnounce = (e) => {
+        const { provider } = e.detail;
+        seen = { ready: provider.ready, address: provider.tronWeb && provider.tronWeb.defaultAddress.base58 };
+    };
+    window.addEventListener('TIP6963:announceProvider', onAnnounce);
+    try {
+        jest.isolateModules(() => {
+            jest.doMock('tronweb/dist/TronWeb.js', () => jest.requireActual(realTronWeb));
+            require('../src/index');
+        });
+    } finally {
+        window.removeEventListener('TIP6963:announceProvider', onAnnounce);
+    }
+    expect(seen).toEqual({ ready: true, address });
+});
+
 test.each([[''], ['null'], ['undefined'], ['false']])(
     'page load stays unconnected when the App returns %p',
     (value) => {

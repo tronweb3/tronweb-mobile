@@ -44,10 +44,10 @@ applySignProxy(state.tronWeb.trx);
 setupTronLinkProvider();   // window.tronLink
 setupTronProvider();       // window.tron
 
-// --- TIP-6963 multi-provider discovery ---
-setupTip6963(window.tron);
-
 // --- Init: expose tronWeb only; DApps connect via tron_requestAccounts / eth_requestAccounts ---
 exposeTronWeb();
 // A host the user already authorized is connected again right away, as after a page reload
 restoreAuthorized();
+
+// --- TIP-6963 multi-provider discovery (announced last, so a listener sees the restored connection) ---
+setupTip6963(window.tron);
