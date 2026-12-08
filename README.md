@@ -31,6 +31,8 @@ const [address] = await window.tron.request({ method: 'eth_requestAccounts' });
 
 DApps should call this from a user action (e.g. a "Connect Wallet" button). Concurrent requests share a single prompt.
 
+- Once the user has authorized a DApp, later page loads of the same host (e.g. a refresh) are connected right away: the address is set and `tronWeb.ready` is `true` as soon as the library loads, without a prompt. This requires a TronLink App version that remembers authorized hosts; on older versions every page load starts unconnected.
+
 ## Global Objects
 
 tronweb-mobile injects the following global objects into the page environment:

@@ -1,5 +1,5 @@
 import state from '../src/state';
-import { exposeTronWeb, injectTronWeb, requestAccount } from '../src/injection';
+import { exposeTronWeb, injectTronWeb, requestAccount, restoreAuthorized } from '../src/injection';
 import { ChainIds, netWorks } from '../src/constants';
 
 beforeEach(() => {
@@ -61,6 +61,7 @@ describe('exposeTronWeb', () => {
     test('exposes window.tronWeb only, without connecting', () => {
         const handler = jest.fn();
         state.ee.on('connect', handler);
+        delete state.tronWeb.ready; // the real TronWeb has no ready property until we set it
         exposeTronWeb();
         expect(window.tronWeb).toBe(state.tronWeb);
         expect(window.tronLink.tronWeb).toBeUndefined();
@@ -68,6 +69,70 @@ describe('exposeTronWeb', () => {
         expect(state.tronWeb.ready).toBe(false);
         expect(state.connected).toBe(false);
         expect(handler).not.toHaveBeenCalled();
+    });
+});
+
+describe('restoreAuthorized', () => {
+    test('connects with the address the App returns for an authorized host', () => {
+        const handler = jest.fn();
+        state.ee.on('connect', handler);
+        window.iTron.isHostAuthorized = jest.fn(() => 'TAuthAddr');
+        restoreAuthorized();
+        expect(window.iTron.isHostAuthorized).toHaveBeenCalledWith(); // no argument
+        expect(state.tronWeb.defaultAddress.base58).toBe('TAuthAddr');
+        expect(state.tronWeb.ready).toBe(true);
+        expect(window.tronLink.tronWeb).toBe(state.tronWeb);
+        expect(window.tronLink.ready).toBe(true);
+        expect(window.tron.tronWeb).toBe(state.tronWeb);
+        expect(window.tron.ready).toBe(true);
+        expect(state.connected).toBe(true);
+        expect(handler).not.toHaveBeenCalled();
+        expect(window.iTron.requestAddress).not.toHaveBeenCalled();
+    });
+
+    test.each([[''], [null], [undefined], [false], ['invalid']])(
+        'stays unconnected when the App returns %p',
+        (value) => {
+            window.iTron.isHostAuthorized = jest.fn(() => value);
+            restoreAuthorized();
+            expect(state.tronWeb.ready).toBeFalsy();
+            expect(state.connected).toBe(false);
+            expect(window.tron.tronWeb).toBeUndefined();
+        },
+    );
+
+    test('stays unconnected when the App has no isHostAuthorized', () => {
+        expect(() => restoreAuthorized()).not.toThrow();
+        expect(state.connected).toBe(false);
+    });
+
+    test('stays unconnected when there is no native bridge', () => {
+        delete window.iTron;
+        expect(() => restoreAuthorized()).not.toThrow();
+        expect(state.connected).toBe(false);
+    });
+
+    test('stays unconnected when the bridge throws', () => {
+        window.iTron.isHostAuthorized = jest.fn(() => { throw new Error('bridge error'); });
+        expect(() => restoreAuthorized()).not.toThrow();
+        expect(state.connected).toBe(false);
+    });
+
+    test('does not throw when setting up the connection fails', () => {
+        window.iTron.isHostAuthorized = jest.fn(() => 'TAuthAddr');
+        delete window.tronLink;
+        expect(() => restoreAuthorized()).not.toThrow();
+    });
+
+    test('the first account request after a restore emits connect once', async () => {
+        window.iTron.isHostAuthorized = jest.fn(() => 'TNewAddr999');
+        restoreAuthorized();
+        const handler = jest.fn();
+        state.ee.on('connect', handler);
+        await expect(requestAccount('tron')).resolves.toEqual(['TNewAddr999']);
+        expect(handler).toHaveBeenCalledTimes(1);
+        await requestAccount('tron');
+        expect(handler).toHaveBeenCalledTimes(1);
     });
 });
 
