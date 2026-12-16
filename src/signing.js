@@ -48,8 +48,11 @@ function withNativeCallback(timeoutMs, invokeFn) {
 }
 
 // --- Transaction / message signing ---
-export function proxySignTransaction(transaction, cb, type) {
+export function proxySignTransaction(transaction, ...args) {
     const { tronWeb } = state;
+    const type = args[1];
+    // tronweb takes a private key and options after the transaction; only a function is a callback
+    const cb = args.find((arg) => typeof arg === 'function');
     const isString = Object.prototype.toString.call(transaction) === '[object String]';
     let transStr = transaction;
     let signMessageType = '1';
@@ -76,17 +79,18 @@ export function proxySignTransaction(transaction, cb, type) {
     });
 
     return promise.then((sinTransStr) => {
-        if (isString || type === 'signMessageV2') {
-            if (cb) { cb(null, sinTransStr); return sinTransStr; }
-            return sinTransStr;
+        let signed = sinTransStr;
+        if (!isString && type !== 'signMessageV2') {
+            try {
+                signed = JSON.parse(sinTransStr);
+            } catch (e) {
+                const parseErr = new Error(`Invalid signed transaction format: ${e.message}`);
+                if (cb) { cb(parseErr); return; }
+                throw parseErr;
+            }
         }
-        try {
-            return JSON.parse(sinTransStr);
-        } catch (e) {
-            const parseErr = new Error(`Invalid signed transaction format: ${e.message}`);
-            if (cb) { cb(parseErr); return; }
-            throw parseErr;
-        }
+        if (cb) cb(null, signed);
+        return signed;
     }, (err) => {
         if (cb) { cb(err); return; }
         throw err;
@@ -134,7 +138,8 @@ export function applySignProxy(trxObj) {
     trxObj.sign = proxySignTransaction;
     trxObj.signTransaction = proxySignTransaction;
     trxObj.multiSign = proxySignTransaction;
-    trxObj.signMessageV2 = function (transaction, cb) {
+    trxObj.signMessageV2 = function (transaction, ...args) {
+        const cb = args.find((arg) => typeof arg === 'function');
         return proxySignTransaction(transaction, cb, 'signMessageV2');
     };
     trxObj._signTypedData = proxySignTypedData;
