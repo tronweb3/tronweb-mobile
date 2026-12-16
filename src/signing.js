@@ -125,8 +125,32 @@ function getEIP712Data(domain, types, value) {
     };
 }
 
+// JSON has no bigint, so typed data holding one is sent with it as a decimal string. That is only
+// the same data where the type is an integer (0n as a bool would become the truthy '0'), so it is
+// sent only if it still hashes to what the DApp asked to sign.
+function serializeTypedData(data, types, value) {
+    try {
+        return JSON.stringify(data);
+    } catch (e) {
+        const json = JSON.stringify(data, (key, v) => (typeof v === 'bigint' ? v.toString() : v));
+        const sent = JSON.parse(json);
+        const encoder = state.utils._TypedDataEncoder;
+        if (encoder.hash(sent.domain, types, sent.message) !== encoder.hash(data.domain, types, value)) {
+            throw e;
+        }
+        return json;
+    }
+}
+
 export function proxySignTypedData(domain, types, value) {
-    const transStr = JSON.stringify(getEIP712Data(domain, types, value));
+    let transStr;
+    // Fail like the App would: with a rejected promise, also when the data cannot be sent at all
+    try {
+        const data = getEIP712Data(domain, types, value);
+        transStr = serializeTypedData(data, types, value);
+    } catch (e) {
+        return Promise.reject(e);
+    }
 
     return withNativeCallback(SIGN_TIMEOUT, (cbName) => {
         window.iTron.sign(transStr, cbName);

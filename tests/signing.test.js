@@ -204,6 +204,31 @@ describe('proxySignTypedData', () => {
         const types = { Foo: [{ name: 'a', type: 'uint256' }] };
         await proxySignTypedData(domain, types, { a: 1 });
     });
+
+    test('data without a bigint is sent exactly as JSON.stringify writes it', async () => {
+        const domain = { name: 'Test', version: '1', chainId: 1 };
+        const types = { Mail: [{ name: 'amount', type: 'uint256' }, { name: 'tags', type: 'string[]' }] };
+        const value = { amount: '1000000000000000000000', tags: ['a', 'b'], extra: 1.5 };
+
+        await proxySignTypedData(domain, types, value);
+        expect(window.iTron.sign.mock.calls[0][0]).toBe(JSON.stringify({
+            types: { ...types, EIP712Domain: [{ name: 'name', type: 'string' }, { name: 'version', type: 'string' }, { name: 'chainId', type: 'uint256' }] },
+            domain,
+            primaryType: 'Mail',
+            message: value,
+        }));
+    });
+
+    test('data that cannot be sent rejects instead of throwing', async () => {
+        const circular = {};
+        circular.self = circular;
+        const types = { Mail: [{ name: 'self', type: 'string' }] };
+
+        let promise;
+        expect(() => { promise = proxySignTypedData({ name: 'Test' }, types, circular); }).not.toThrow();
+        await expect(promise).rejects.toThrow();
+        expect(window.iTron.sign).not.toHaveBeenCalled();
+    });
 });
 
 describe('applySignProxy', () => {
