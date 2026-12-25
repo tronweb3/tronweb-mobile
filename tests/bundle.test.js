@@ -140,11 +140,27 @@ describe('typed data holding a bigint', () => {
 
     test.each([
         ['bool', 0n],     // '0' would be signed as true
+        ['bool', 1n],     // the App cannot read '1' as a bool
+        ['bool[]', [true, 1n]],
         ['string', 123n], // not valid typed data to begin with
     ])('a bigint as %s is rejected and never reaches the App', async (type, value) => {
         load();
         const types = { Mail: [{ name: 'x', type }] };
         await expect(window.tronWeb.trx.signTypedData(domain, types, { x: value })).rejects.toThrow();
         expect(window.iTron.sign).not.toHaveBeenCalled();
+    });
+
+    test('a bigint as a bool in a nested struct is rejected', async () => {
+        load();
+        const types = { Order: [{ name: 'item', type: 'Item' }], Item: [{ name: 'ok', type: 'bool' }] };
+        await expect(window.tronWeb.trx.signTypedData(domain, types, { item: { ok: 1n } })).rejects.toThrow('BigInt');
+        expect(window.iTron.sign).not.toHaveBeenCalled();
+    });
+
+    test('a real bool next to a bigint is still sent as a bool', async () => {
+        load();
+        const types = { Mail: [{ name: 'ok', type: 'bool' }, { name: 'n', type: 'uint256' }] };
+        await expect(window.tronWeb.trx.signTypedData(domain, types, { ok: true, n: 1n })).resolves.toBe('signature');
+        expect(sent().message).toEqual({ ok: true, n: '1' });
     });
 });

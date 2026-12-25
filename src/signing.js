@@ -126,8 +126,9 @@ function getEIP712Data(domain, types, value) {
 }
 
 // JSON has no bigint, so typed data holding one is sent with it as a decimal string. That is only
-// the same data where the type is an integer (0n as a bool would become the truthy '0'), so it is
-// sent only if it still hashes to what the DApp asked to sign.
+// the same data where the type is an integer, so it is sent only if it still hashes to what the DApp
+// asked to sign. A bool is checked by type: '1' hashes like 1n here, but the App cannot read it as a
+// bool and signs the data as a plain message instead.
 function serializeTypedData(data, types, value) {
     try {
         return JSON.stringify(data);
@@ -135,6 +136,9 @@ function serializeTypedData(data, types, value) {
         const json = JSON.stringify(data, (key, v) => (typeof v === 'bigint' ? v.toString() : v));
         const sent = JSON.parse(json);
         const encoder = state.utils._TypedDataEncoder;
+        encoder.from(types).visit(value, (type, v) => {
+            if (type === 'bool' && typeof v === 'bigint') throw e;
+        });
         if (encoder.hash(sent.domain, types, sent.message) !== encoder.hash(data.domain, types, value)) {
             throw e;
         }
