@@ -5,12 +5,20 @@ import { netWorks } from './constants';
 import state from './state';
 import { applySignProxy } from './signing';
 import { setupTronLinkProvider, setupTronProvider } from './providers';
-import { exposeTronWeb } from './injection';
+import { exposeTronWeb, restoreAuthorized } from './injection';
 import { setupTip6963 } from './tip6963';
 
-// --- Read native environment ---
-const isTest = window.iTron && window.iTron.isTest ? window.iTron.isTest() : '';
-const netWork = window.iTron && window.iTron.getCurrentNet ? window.iTron.getCurrentNet() : '';
+// --- Read native environment (a failing bridge call falls back to the default network) ---
+function readNative(method) {
+    try {
+        return window.iTron && window.iTron[method] ? window.iTron[method]() : '';
+    } catch (e) {
+        return '';
+    }
+}
+
+const isTest = readNative('isTest');
+const netWork = readNative('getCurrentNet');
 
 const validNetwork = netWork && Object.prototype.hasOwnProperty.call(netWorks, netWork) ? netWork : null;
 state.cNetwork = validNetwork || (isTest ? 'ShastaNet' : 'MainNet');
@@ -36,8 +44,10 @@ applySignProxy(state.tronWeb.trx);
 setupTronLinkProvider();   // window.tronLink
 setupTronProvider();       // window.tron
 
-// --- TIP-6963 multi-provider discovery ---
-setupTip6963(window.tron);
-
 // --- Init: expose tronWeb only; DApps connect via tron_requestAccounts / eth_requestAccounts ---
 exposeTronWeb();
+// A host the user already authorized is connected again right away, as after a page reload
+restoreAuthorized();
+
+// --- TIP-6963 multi-provider discovery (announced last, so a listener sees the restored connection) ---
+setupTip6963(window.tron);

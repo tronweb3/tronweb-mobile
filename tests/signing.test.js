@@ -86,6 +86,56 @@ describe('proxySignTransaction', () => {
         expect(cb).toHaveBeenCalledWith(null, '0xresult');
     });
 
+    test('a signed transaction is handed to the callback too', async () => {
+        const tx = { txID: 'abc123', raw_data: {} };
+        const signed = { ...tx, signature: ['sig'] };
+        window.iTron.sign = jest.fn((data, cbName) => {
+            setTimeout(() => window[cbName](JSON.stringify(signed)), 5);
+        });
+        const cb = jest.fn();
+
+        await expect(proxySignTransaction(tx, cb)).resolves.toEqual(signed);
+        expect(cb.mock.calls).toEqual([[null, signed]]);
+    });
+
+    test('a callback after the private key and options is still found', async () => {
+        const tx = { txID: 'abc123' };
+        window.iTron.sign = jest.fn((data, cbName) => {
+            setTimeout(() => window[cbName](JSON.stringify(tx)), 5);
+        });
+        const cb = jest.fn();
+
+        await proxySignTransaction(tx, false, true, false, cb);
+        expect(cb.mock.calls).toEqual([[null, tx]]);
+    });
+
+    test('a private key in place of the callback is ignored', async () => {
+        window.iTron.sign = jest.fn((data, cbName) => {
+            setTimeout(() => window[cbName]('0xresult'), 5);
+        });
+        await expect(proxySignTransaction('0xdata', 'private key')).resolves.toBe('0xresult');
+
+        window.iTron.sign = jest.fn((data, cbName) => {
+            setTimeout(() => window[cbName]('not json'), 5);
+        });
+        await expect(proxySignTransaction({ txID: 'x' }, 'private key')).rejects.toThrow('Invalid signed transaction format');
+
+        window.iTron.sign = jest.fn(() => {
+            setTimeout(() => window.onerror('Sign failed'), 5);
+        });
+        await expect(proxySignTransaction({ txID: 'x' }, 'private key')).rejects.toBe('Sign failed');
+    });
+
+    test('a failure goes to the callback once, with nothing else', async () => {
+        window.iTron.sign = jest.fn(() => {
+            setTimeout(() => window.onerror('Sign failed'), 5);
+        });
+        const cb = jest.fn();
+
+        await expect(proxySignTransaction({ txID: 'x' }, cb)).resolves.toBeUndefined();
+        expect(cb.mock.calls).toEqual([['Sign failed']]);
+    });
+
     test('rejects on native error', async () => {
         window.iTron.sign = jest.fn((data, cbName) => {
             setTimeout(() => window.onerror('Sign failed'), 5);
@@ -154,6 +204,31 @@ describe('proxySignTypedData', () => {
         const types = { Foo: [{ name: 'a', type: 'uint256' }] };
         await proxySignTypedData(domain, types, { a: 1 });
     });
+
+    test('data without a bigint is sent exactly as JSON.stringify writes it', async () => {
+        const domain = { name: 'Test', version: '1', chainId: 1 };
+        const types = { Mail: [{ name: 'amount', type: 'uint256' }, { name: 'tags', type: 'string[]' }] };
+        const value = { amount: '1000000000000000000000', tags: ['a', 'b'], extra: 1.5 };
+
+        await proxySignTypedData(domain, types, value);
+        expect(window.iTron.sign.mock.calls[0][0]).toBe(JSON.stringify({
+            types: { ...types, EIP712Domain: [{ name: 'name', type: 'string' }, { name: 'version', type: 'string' }, { name: 'chainId', type: 'uint256' }] },
+            domain,
+            primaryType: 'Mail',
+            message: value,
+        }));
+    });
+
+    test('data that cannot be sent rejects instead of throwing', async () => {
+        const circular = {};
+        circular.self = circular;
+        const types = { Mail: [{ name: 'self', type: 'string' }] };
+
+        let promise;
+        expect(() => { promise = proxySignTypedData({ name: 'Test' }, types, circular); }).not.toThrow();
+        await expect(promise).rejects.toThrow();
+        expect(window.iTron.sign).not.toHaveBeenCalled();
+    });
 });
 
 describe('applySignProxy', () => {
@@ -171,5 +246,17 @@ describe('applySignProxy', () => {
         expect(trx.multiSign).toBe(proxySignTransaction);
         expect(typeof trx.signMessageV2).toBe('function');
         expect(trx._signTypedData).toBe(proxySignTypedData);
+    });
+
+    test('signMessageV2 takes a callback, and ignores a private key or options', async () => {
+        const trx = {};
+        applySignProxy(trx);
+        const cb = jest.fn();
+
+        await expect(trx.signMessageV2('hello', cb)).resolves.toBe('signed_hello');
+        await expect(trx.signMessageV2('hello', 'private key', cb)).resolves.toBe('signed_hello');
+        expect(cb.mock.calls).toEqual([[null, 'signed_hello'], [null, 'signed_hello']]);
+        await expect(trx.signMessageV2('hello', 'private key')).resolves.toBe('signed_hello');
+        expect(window.iTron.signMessageV2.mock.calls.map((c) => c[2])).toEqual(['1', '1', '1']);
     });
 });
