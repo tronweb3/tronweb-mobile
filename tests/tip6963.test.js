@@ -25,7 +25,7 @@ describe('TIP-6963', () => {
         expect(handler).toHaveBeenCalledTimes(1);
         const detail = handler.mock.calls[0][0].detail;
         expect(detail.info.name).toBe('TronLink');
-        expect(detail.info.rdns).toBe('io.tronlink');
+        expect(detail.info.rdns).toBe('org.tronlink.www');
         expect(detail.provider).toBe(mockProvider);
     });
 
