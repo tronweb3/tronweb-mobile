@@ -91,7 +91,7 @@ window.dispatchEvent(new Event('TIP6963:requestProvider'));
 | Field  | Value             |
 |--------|-------------------|
 | `name` | TronLink          |
-| `rdns` | io.tronlink       |
+| `rdns` | org.tronlink.www  |
 | `uuid` | (per-session UUID) |
 | `icon` | TronLink logo     |
 

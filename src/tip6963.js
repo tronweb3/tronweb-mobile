@@ -23,14 +23,14 @@ const TIP6963_UUID = 'bfda97b4-3f01-4dde-a3a0-9fc13fb60cb5';
  * @param {object} [opts]    - Optional overrides
  * @param {string} [opts.name]  - Wallet name   (default: 'TronLink')
  * @param {string} [opts.icon]  - Wallet icon URI
- * @param {string} [opts.rdns]  - Reverse DNS   (default: 'io.tronlink')
+ * @param {string} [opts.rdns]  - Reverse DNS   (default: 'org.tronlink.www')
  */
 export function setupTip6963(provider, opts) {
     const info = Object.freeze({
         uuid: TIP6963_UUID,
         name: (opts && opts.name) || 'TronLink',
         icon: (opts && opts.icon) || TRONLINK_ICON,
-        rdns: (opts && opts.rdns) || 'io.tronlink',
+        rdns: (opts && opts.rdns) || 'org.tronlink.www',
     });
 
     function announceProvider() {
