@@ -13,6 +13,7 @@ afterEach(() => {
 });
 
 test('page load with real TronWeb exposes tronWeb but does not connect', () => {
+    window.iTron.isHostAuthorized = jest.fn(() => '');
     jest.isolateModules(() => {
         jest.doMock('tronweb/dist/TronWeb.js', () => jest.requireActual(realTronWeb));
         require('../src/index');

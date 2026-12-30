@@ -51,11 +51,16 @@ export function injectTronWeb(address, onReady, announce = true) {
 // --- Restore the connection at load when the user already authorized this host in the App ---
 export function restoreAuthorized() {
     const { tronWeb } = state;
-    // Older Apps have no isHostAuthorized: stay unconnected until the DApp requests an account
-    if (!window.iTron || !window.iTron.isHostAuthorized) return;
+    if (!window.iTron) return;
 
     // Runs at page load: whatever goes wrong here, the page must still load, just unconnected
     try {
+        // Older Apps have no isHostAuthorized: connect automatically, as before
+        if (!window.iTron.isHostAuthorized) {
+            injectTronWeb(window.iTron.getCurrentAccount(), null, false);
+            requestAddressOnce().catch(() => {});
+            return;
+        }
         // Synchronous, no argument: the App works out the page's host itself and returns the base58
         // address, or '' if that host is not authorized
         const address = window.iTron.isHostAuthorized();
@@ -70,27 +75,44 @@ export function restoreAuthorized() {
 }
 
 // --- Account request (used by both tronLink and tron providers) ---
-// Requests made while one is waiting for the App share its prompt instead of stacking popups.
+// Requests made while one is waiting for the App share its answer.
 let pendingAddress = null; // the request currently waiting for the App, if any
+let pendingCbName = '';    // the callback it is waiting on
+let restartTimeout = null; // gives it the full time again
 
 function requestAddressOnce() {
-    if (pendingAddress) return pendingAddress;
+    if (pendingAddress) {
+        // Ask again: the App does not answer when its prompt is closed with the Back key
+        const request = pendingAddress; // cleared below if the App answers synchronously
+        restartTimeout(); // the App prompts again: the user gets the full time to answer
+        try {
+            window.iTron.requestAddress(pendingCbName);
+        } catch (e) {
+            // ignore: the waiting request can still be answered, and this one shares its result
+        }
+        return request;
+    }
 
     let settled = false;
+    let startTimeout;
+    const cbName = genCallbackId('reqAddr');
     const request = new Promise((resolve, reject) => {
-        const cbName = genCallbackId('reqAddr');
-
         const cleanup = () => {
             delete window[cbName];
         };
 
-        const timer = setTimeout(() => {
-            if (settled) return;
-            settled = true;
-            cleanup();
-            pendingAddress = null;
-            reject(new Error('Request timed out.'));
-        }, SIGN_TIMEOUT);
+        let timer;
+        startTimeout = () => {
+            clearTimeout(timer);
+            timer = setTimeout(() => {
+                if (settled) return;
+                settled = true;
+                cleanup();
+                pendingAddress = null;
+                reject(new Error('Request timed out.'));
+            }, SIGN_TIMEOUT);
+        };
+        startTimeout();
 
         window[cbName] = function (address) {
             if (settled) return;
@@ -132,7 +154,11 @@ function requestAddressOnce() {
     });
 
     // Nothing to share if it already finished (the App answered synchronously, or the bridge failed)
-    if (!settled) pendingAddress = request;
+    if (!settled) {
+        pendingAddress = request;
+        pendingCbName = cbName;
+        restartTimeout = startTimeout;
+    }
     return request;
 }
 
