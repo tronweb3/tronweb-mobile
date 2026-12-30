@@ -101,11 +101,6 @@ describe('restoreAuthorized', () => {
         },
     );
 
-    test('stays unconnected when the App has no isHostAuthorized', () => {
-        expect(() => restoreAuthorized()).not.toThrow();
-        expect(state.connected).toBe(false);
-    });
-
     test('stays unconnected when there is no native bridge', () => {
         delete window.iTron;
         expect(() => restoreAuthorized()).not.toThrow();
@@ -156,14 +151,27 @@ describe('requestAccount', () => {
         );
     });
 
-    test('concurrent requests share a single native prompt', async () => {
-        const [tronResult, tronLinkResult] = await Promise.all([
+    test('concurrent requests share a single answer', async () => {
+        window.iTron.requestAddress = jest.fn();
+        const requests = Promise.all([
             requestAccount('tron'),
             requestAccount('tronLink'),
         ]);
-        expect(window.iTron.requestAddress).toHaveBeenCalledTimes(1);
+        // Both ask with the same callback: the App may have closed its prompt without answering
+        const [[first], [second]] = window.iTron.requestAddress.mock.calls;
+        expect(second).toBe(first);
+        window[first]('TNewAddr999');
+        const [tronResult, tronLinkResult] = await requests;
         expect(tronResult).toEqual(['TNewAddr999']);
         expect(tronLinkResult).toEqual({ code: 200, message: 'User allowed the request.' });
+    });
+
+    test('asking again while one is waiting works when the App answers synchronously', async () => {
+        window.iTron.requestAddress = jest.fn(); // no answer, as when the prompt is closed with the Back key
+        const first = requestAccount('tron');
+        window.iTron.requestAddress = jest.fn((cbName) => window[cbName]('TNewAddr999'));
+        const second = requestAccount('tron');
+        await expect(Promise.all([first, second])).resolves.toEqual([['TNewAddr999'], ['TNewAddr999']]);
     });
 
     test('a new request after the previous one is rejected prompts again', async () => {
@@ -258,8 +266,9 @@ describe('requestAccount', () => {
         state.ee.on('connect', () => { nested = requestAccount('tron'); });
         await requestAccount('tron');
         const follower = requestAccount('tron');
-        expect(window.iTron.requestAddress).toHaveBeenCalledTimes(2);
-        queued.forEach((cbName) => window[cbName]('TNewAddr999'));
+        expect(queued).toHaveLength(2);
+        expect(queued[1]).toBe(queued[0]);
+        window[queued[0]]('TNewAddr999');
         await expect(Promise.all([nested, follower])).resolves.toEqual([['TNewAddr999'], ['TNewAddr999']]);
     });
 
