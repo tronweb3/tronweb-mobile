@@ -174,6 +174,25 @@ describe('requestAccount', () => {
         await expect(Promise.all([first, second])).resolves.toEqual([['TNewAddr999'], ['TNewAddr999']]);
     });
 
+    test('asking again shares the result even when that call to the App fails', async () => {
+        window.iTron.requestAddress = jest.fn();
+        const first = requestAccount('tron');
+        const [[cbName]] = window.iTron.requestAddress.mock.calls;
+        window.iTron.requestAddress = jest.fn(() => { throw new Error('bridge error'); });
+        const second = requestAccount('tron');
+        window[cbName]('TNewAddr999');
+        await expect(Promise.all([first, second])).resolves.toEqual([['TNewAddr999'], ['TNewAddr999']]);
+    });
+
+    test('asking again shares the result even when a connect listener throws', async () => {
+        window.iTron.requestAddress = jest.fn();
+        const first = requestAccount('tron');
+        state.ee.on('connect', () => { throw new Error('listener error'); });
+        window.iTron.requestAddress = jest.fn((cbName) => window[cbName]('TNewAddr999'));
+        const second = requestAccount('tron');
+        await expect(Promise.all([first, second])).resolves.toEqual([['TNewAddr999'], ['TNewAddr999']]);
+    });
+
     test('a new request after the previous one is rejected prompts again', async () => {
         window.iTron.requestAddress = jest.fn((cbName) => {
             setTimeout(() => window[cbName]('invalid'), 10);
@@ -363,6 +382,35 @@ describe('requestAccount', () => {
             requestAccount('tron').catch(() => {});
             expect(window.iTron.requestAddress).toHaveBeenCalledTimes(2);
             window[window.iTron.requestAddress.mock.calls[1][0]]('');
+        } finally {
+            jest.useRealTimers();
+        }
+    });
+
+    test('asking again while one is waiting restarts the timeout', async () => {
+        jest.useFakeTimers();
+        try {
+            window.iTron.requestAddress = jest.fn();
+            const first = requestAccount('tron');
+            jest.advanceTimersByTime(5 * 60 * 1000 - 1000);
+            const second = requestAccount('tron');
+            // Past the first deadline: both are still waiting and can be answered
+            jest.advanceTimersByTime(5 * 60 * 1000 - 1000);
+            window[window.iTron.requestAddress.mock.calls[0][0]]('TNewAddr999');
+            await expect(Promise.all([first, second])).resolves.toEqual([['TNewAddr999'], ['TNewAddr999']]);
+
+            // Unanswered, it times out the full time after the last ask
+            const third = requestAccount('tron');
+            const fourth = requestAccount('tron');
+            const assertion = expect(Promise.allSettled([third, fourth])).resolves.toEqual([
+                expect.objectContaining({ status: 'rejected' }),
+                expect.objectContaining({ status: 'rejected' }),
+            ]);
+            jest.advanceTimersByTime(5 * 60 * 1000 - 1);
+            expect(window[window.iTron.requestAddress.mock.calls[2][0]]).toBeDefined();
+            jest.advanceTimersByTime(1);
+            await assertion;
+            expect(jest.getTimerCount()).toBe(0);
         } finally {
             jest.useRealTimers();
         }

@@ -78,29 +78,41 @@ export function restoreAuthorized() {
 // Requests made while one is waiting for the App share its answer.
 let pendingAddress = null; // the request currently waiting for the App, if any
 let pendingCbName = '';    // the callback it is waiting on
+let restartTimeout = null; // gives it the full time again
 
 function requestAddressOnce() {
     if (pendingAddress) {
         // Ask again: the App does not answer when its prompt is closed with the Back key
         const request = pendingAddress; // cleared below if the App answers synchronously
-        window.iTron.requestAddress(pendingCbName);
+        restartTimeout(); // the App prompts again: the user gets the full time to answer
+        try {
+            window.iTron.requestAddress(pendingCbName);
+        } catch (e) {
+            // ignore: the waiting request can still be answered, and this one shares its result
+        }
         return request;
     }
 
     let settled = false;
+    let startTimeout;
     const cbName = genCallbackId('reqAddr');
     const request = new Promise((resolve, reject) => {
         const cleanup = () => {
             delete window[cbName];
         };
 
-        const timer = setTimeout(() => {
-            if (settled) return;
-            settled = true;
-            cleanup();
-            pendingAddress = null;
-            reject(new Error('Request timed out.'));
-        }, SIGN_TIMEOUT);
+        let timer;
+        startTimeout = () => {
+            clearTimeout(timer);
+            timer = setTimeout(() => {
+                if (settled) return;
+                settled = true;
+                cleanup();
+                pendingAddress = null;
+                reject(new Error('Request timed out.'));
+            }, SIGN_TIMEOUT);
+        };
+        startTimeout();
 
         window[cbName] = function (address) {
             if (settled) return;
@@ -145,6 +157,7 @@ function requestAddressOnce() {
     if (!settled) {
         pendingAddress = request;
         pendingCbName = cbName;
+        restartTimeout = startTimeout;
     }
     return request;
 }
