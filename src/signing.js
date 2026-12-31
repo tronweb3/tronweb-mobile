@@ -8,17 +8,46 @@ function genCallbackId(prefix) {
 }
 
 // --- Settled promise helper with timeout & auto-cleanup ---
+// The App reports a failure by calling window.onerror with a message. While requests wait for it
+// that handler is ours: a failure ends the newest request. A page error (which the browser
+// reports with its source and position, where the App gives none), and any call when no request
+// waits, goes on to the handler ours took the place of.
+const waiting = []; // what fails each request waiting for the App, newest last
+let ours = null;    // { handler, below }: our window.onerror and the one it took the place of
+
+// A new handler each time, so that one the page has kept (an error monitor that wraps it, say)
+// goes on passing page errors to the handler that was below it then
+function takeOver() {
+    const below = window.onerror;
+    const handler = function (errMsg, ...pageError) {
+        if (!waiting.length || pageError.some(detail => detail != null)) {
+            return typeof below === 'function' ? below.call(this, errMsg, ...pageError) : undefined;
+        }
+        waiting[waiting.length - 1](errMsg);
+        return undefined;
+    };
+    window.onerror = handler;
+    return { handler, below };
+}
+
 function withNativeCallback(timeoutMs, invokeFn) {
     return new Promise((resolve, reject) => {
         const cbName = genCallbackId('cb');
         const errName = 'onerror';
         let settled = false;
 
-        const origOnError = window.onerror;
         const cleanup = () => {
             delete window[cbName];
-            window.onerror = origOnError;
+            waiting.splice(waiting.indexOf(fail), 1);
+            if (waiting.length) return;
+            // The page gets its handler back after the last request, unless it has set a new one
+            if (window.onerror === ours.handler) window.onerror = ours.below;
         };
+
+        // Listed, and our handler in place, before anything can end the request.
+        // A handler the page has set since ours was put there is the page's own from now on
+        waiting.push(fail);
+        if (!ours || window.onerror !== ours.handler) ours = takeOver();
 
         const timer = setTimeout(() => {
             if (settled) return;
@@ -35,15 +64,19 @@ function withNativeCallback(timeoutMs, invokeFn) {
             resolve(result);
         };
 
-        window[errName] = function (errMsg) {
+        function fail(err) {
             if (settled) return;
             settled = true;
             clearTimeout(timer);
             cleanup();
-            reject(errMsg);
-        };
-
-        invokeFn(cbName, errName);
+            reject(err);
+        }
+        // A bridge call that throws ends the request at once, like an error reported by the App
+        try {
+            invokeFn(cbName, errName);
+        } catch (e) {
+            fail(e);
+        }
     });
 }
 

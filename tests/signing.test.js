@@ -171,6 +171,291 @@ describe('proxySignTransaction', () => {
         expect(window[capturedCb]).toBeUndefined();
         expect(window.onerror).toBe(origOnError);
     });
+
+    test.each([
+        ['in the order they were made', [0, 1]],
+        ['in reverse order', [1, 0]],
+    ])('gives the page its error handler back after two requests finish %s', async (name, order) => {
+        const pageHandler = jest.fn();
+        window.onerror = pageHandler;
+        const cbNames = [];
+        window.iTron.sign = jest.fn((data, cbName) => { cbNames.push(cbName); });
+
+        const requests = [proxySignTransaction('0xaa'), proxySignTransaction('0xbb')];
+        window[cbNames[order[0]]]('first');
+        expect(window.onerror).not.toBe(pageHandler); // one is still waiting
+        window[cbNames[order[1]]]('second');
+
+        expect(await requests[order[0]]).toBe('first');
+        expect(await requests[order[1]]).toBe('second');
+        expect(window.onerror).toBe(pageHandler);
+        window.onerror = null;
+    });
+
+    test('an error reported by the App fails the newest waiting request only', async () => {
+        const cbNames = [];
+        window.iTron.sign = jest.fn((data, cbName) => { cbNames.push(cbName); });
+
+        const first = proxySignTransaction('0xaa');
+        const second = proxySignTransaction('0xbb');
+        window.onerror('Sign failed');
+        await expect(second).rejects.toBe('Sign failed');
+
+        window[cbNames[0]]('ok');
+        expect(await first).toBe('ok');
+        expect(window.onerror).toBeNull();
+    });
+
+    test('gives the page its error handler back when a waiting request times out', async () => {
+        jest.useFakeTimers();
+        try {
+            const pageHandler = jest.fn();
+            window.onerror = pageHandler;
+            const cbNames = [];
+            window.iTron.sign = jest.fn((data, cbName) => { cbNames.push(cbName); });
+
+            const first = proxySignTransaction('0xaa');
+            const second = proxySignTransaction('0xbb'); // never answered
+            window[cbNames[0]]('ok');
+            expect(await first).toBe('ok');
+            expect(window.onerror).not.toBe(pageHandler);
+
+            jest.advanceTimersByTime(SIGN_TIMEOUT);
+            await expect(second).rejects.toThrow('Request timed out.');
+            expect(window.onerror).toBe(pageHandler);
+            expect(window[cbNames[1]]).toBeUndefined();
+        } finally {
+            window.onerror = null;
+            jest.useRealTimers();
+        }
+    });
+
+    test('a page error while a request waits goes to the page, not to the request', async () => {
+        const pageHandler = jest.fn(() => true);
+        window.onerror = pageHandler;
+        const cbNames = [];
+        window.iTron.sign = jest.fn((data, cbName) => { cbNames.push(cbName); });
+
+        const first = proxySignTransaction('0xaa');
+        const second = proxySignTransaction('0xbb');
+        window[cbNames[0]]('first');
+        expect(await first).toBe('first');
+
+        // The browser reports a page error with its source and position
+        const error = new Error('page bug');
+        expect(window.onerror('Uncaught Error: page bug', 'https://dapp/app.js', 1, 2, error)).toBe(true);
+        expect(pageHandler).toHaveBeenCalledWith('Uncaught Error: page bug', 'https://dapp/app.js', 1, 2, error);
+
+        window[cbNames[1]]('second');
+        expect(await second).toBe('second');
+        expect(window.onerror).toBe(pageHandler);
+        window.onerror = null;
+    });
+
+    test('a page error is ignored when the page has no handler', async () => {
+        let capturedCb;
+        window.iTron.sign = jest.fn((data, cbName) => { capturedCb = cbName; });
+
+        const request = proxySignTransaction('0xaa');
+        expect(window.onerror('Script error.', '', 0, 0, null)).toBeUndefined();
+        window[capturedCb]('ok');
+        expect(await request).toBe('ok');
+    });
+
+    test('keeps a handler the page sets while requests wait', async () => {
+        const cbNames = [];
+        window.iTron.sign = jest.fn((data, cbName) => { cbNames.push(cbName); });
+
+        // Set between two requests: the second one takes over again, and it is put back at the end
+        const first = proxySignTransaction('0xaa');
+        const midway = jest.fn();
+        window.onerror = midway;
+        const second = proxySignTransaction('0xbb');
+        expect(window.onerror).not.toBe(midway);
+        window[cbNames[0]]('first');
+        window[cbNames[1]]('second');
+        expect(await first).toBe('first');
+        expect(await second).toBe('second');
+        expect(window.onerror).toBe(midway);
+
+        // Set while one request waits and no other follows: left alone
+        const third = proxySignTransaction('0xcc');
+        const later = jest.fn();
+        window.onerror = later;
+        window[cbNames[2]]('third');
+        expect(await third).toBe('third');
+        expect(window.onerror).toBe(later);
+        window.onerror = null;
+    });
+
+    test('a page handler that wraps ours gets each page error once', async () => {
+        const cbNames = [];
+        window.iTron.sign = jest.fn((data, cbName) => { cbNames.push(cbName); });
+        const first = proxySignTransaction('0xaa');
+
+        // As an error monitor does: keep the handler it found and call it after its own work
+        const found = window.onerror;
+        const seen = [];
+        window.onerror = function (...args) {
+            seen.push(args[0]);
+            return found.apply(this, args);
+        };
+        window[cbNames[0]]('first');
+        expect(await first).toBe('first');
+
+        const second = proxySignTransaction('0xbb');
+        window.onerror('Uncaught Error: page bug', 'https://dapp/app.js', 1, 2, new Error('page bug'));
+        expect(seen).toEqual(['Uncaught Error: page bug']);
+
+        // A failure reported by the App still ends the request
+        window.onerror('Sign failed');
+        await expect(second).rejects.toBe('Sign failed');
+
+        // With no request waiting the monitor is the handler again and still sees an error once
+        window.onerror('Uncaught Error: later bug', 'https://dapp/app.js', 3, 4, new Error('later bug'));
+        expect(seen).toEqual(['Uncaught Error: page bug', 'Uncaught Error: later bug']);
+        window.onerror = null;
+    });
+
+    test('a monitor set while a request waits passes on the App failure and the page errors', async () => {
+        const pageHandler = jest.fn();
+        window.onerror = pageHandler;
+        let capturedCb;
+        window.iTron.sign = jest.fn((data, cbName) => { capturedCb = cbName; });
+        const first = proxySignTransaction('0xaa');
+
+        // It always passes five values on, so the App's message arrives with four empty ones
+        const found = window.onerror;
+        const monitor = jest.fn((message, source, lineno, colno, error) => found(message, source, lineno, colno, error));
+        window.onerror = monitor;
+
+        window.onerror('cancle');
+        await expect(first).rejects.toBe('cancle');
+        expect(pageHandler).not.toHaveBeenCalled();
+        expect(window.onerror).toBe(monitor);
+
+        // With no request waiting, a page error still reaches the page's first handler through it
+        const error = new Error('page bug');
+        window.onerror('Uncaught Error: page bug', 'https://dapp/app.js', 1, 2, error);
+        expect(monitor).toHaveBeenCalledTimes(2);
+        expect(pageHandler).toHaveBeenCalledTimes(1);
+        expect(pageHandler).toHaveBeenCalledWith('Uncaught Error: page bug', 'https://dapp/app.js', 1, 2, error);
+
+        // The same while the next request waits (a cross-origin script error has an empty source
+        // and no error object), and after it
+        const second = proxySignTransaction('0xbb');
+        window.onerror('Script error.', '', 0, 0, null);
+        expect(monitor).toHaveBeenCalledTimes(3);
+        expect(pageHandler).toHaveBeenCalledTimes(2);
+        window[capturedCb]('ok');
+        expect(await second).toBe('ok');
+        expect(window.onerror).toBe(monitor);
+        window.onerror('Uncaught Error: page bug', 'https://dapp/app.js', 1, 2, error);
+        expect(monitor).toHaveBeenCalledTimes(4);
+        expect(pageHandler).toHaveBeenCalledTimes(3);
+        window.onerror = null;
+    });
+
+    test('a monitor that sets itself again, or passes errors on later, gets each page error once', async () => {
+        const pageHandler = jest.fn();
+        window.onerror = pageHandler;
+        const cbNames = [];
+        window.iTron.sign = jest.fn((data, cbName) => { cbNames.push(cbName); });
+        const first = proxySignTransaction('0xaa');
+
+        const found = window.onerror;
+        const monitor = jest.fn(function (...args) {
+            Promise.resolve().then(() => found.apply(this, args));
+        });
+        window.onerror = monitor;
+        window[cbNames[0]]('first');
+        expect(await first).toBe('first');
+
+        const second = proxySignTransaction('0xbb');
+        window.onerror = monitor; // set again while the next request waits
+        const third = proxySignTransaction('0xcc');
+        window.onerror('Uncaught Error: page bug', 'https://dapp/app.js', 1, 2, new Error('page bug'));
+        for (let i = 0; i < 10; i++) await Promise.resolve();
+        expect(monitor).toHaveBeenCalledTimes(1);
+        expect(pageHandler).toHaveBeenCalledTimes(1);
+
+        window[cbNames[1]]('second');
+        window[cbNames[2]]('third');
+        expect(await second).toBe('second');
+        expect(await third).toBe('third');
+        expect(window.onerror).toBe(monitor);
+        window.onerror = null;
+    });
+
+    test('a handler the page sets for a while and takes off again stays off', async () => {
+        const pageHandler = jest.fn();
+        window.onerror = pageHandler;
+        const cbNames = [];
+        window.iTron.sign = jest.fn((data, cbName) => { cbNames.push(cbName); });
+
+        const first = proxySignTransaction('0xaa');
+        const saved = window.onerror;
+        const temporary = jest.fn();
+        window.onerror = temporary;
+        const second = proxySignTransaction('0xbb');
+        window.onerror = saved;
+
+        window.onerror('Uncaught Error: page bug', 'https://dapp/app.js', 1, 2, new Error('page bug'));
+        window[cbNames[0]]('first');
+        window[cbNames[1]]('second');
+        expect(await first).toBe('first');
+        expect(await second).toBe('second');
+        window.onerror('Uncaught Error: page bug', 'https://dapp/app.js', 1, 2, new Error('page bug'));
+        expect(temporary).not.toHaveBeenCalled();
+        expect(pageHandler).toHaveBeenCalledTimes(2);
+        window.onerror = null;
+    });
+
+    test('passes a page error on as it came, and any call when no request waits', async () => {
+        const seen = [];
+        window.onerror = function (...args) { seen.push([this, ...args]); return 'page'; };
+        let capturedCb;
+        window.iTron.sign = jest.fn((data, cbName) => { capturedCb = cbName; });
+        const request = proxySignTransaction('0xaa');
+        const ours = window.onerror;
+
+        // Same this, same values, and the page's answer comes back
+        const self = {};
+        const error = new Error('page bug');
+        expect(ours.call(self, 'Uncaught Error: page bug', 'https://dapp/app.js', 1, 2, error)).toBe('page');
+        expect(seen).toEqual([[self, 'Uncaught Error: page bug', 'https://dapp/app.js', 1, 2, error]]);
+
+        // A failure from the App is one whatever empty values come with it
+        ours('cancle', null, undefined, null, undefined);
+        await expect(request).rejects.toBe('cancle');
+        expect(seen).toHaveLength(1);
+        expect(capturedCb).toBeDefined();
+
+        // Kept by the page after the request: a message alone now goes to the page too
+        expect(ours('reported by the page')).toBe('page');
+        expect(seen[1].slice(1)).toEqual(['reported by the page']);
+        window.onerror = null;
+    });
+
+    test('cleans up at once when the bridge call throws', async () => {
+        const pageHandler = jest.fn();
+        window.onerror = pageHandler;
+        let capturedCb;
+        window.iTron.sign = jest.fn((data, cbName) => {
+            capturedCb = cbName;
+            throw new Error('bridge unavailable');
+        });
+
+        await expect(proxySignTransaction('0xdata')).rejects.toThrow('bridge unavailable');
+        expect(window[capturedCb]).toBeUndefined();
+        expect(window.onerror).toBe(pageHandler);
+
+        // The next request works as usual
+        window.iTron.sign = jest.fn((data, cbName) => window[cbName]('ok'));
+        expect(await proxySignTransaction('0xdata')).toBe('ok');
+        expect(window.onerror).toBe(pageHandler);
+        window.onerror = null;
+    });
 });
 
 
